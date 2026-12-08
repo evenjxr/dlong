@@ -9,7 +9,11 @@ description = "A small, extensible Python tool-calling agent framework"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{name = "dlong contributors"}]
-dependencies = ["openai>=1.66.0,<3"]
+dependencies = [
+    "anthropic>=0.125.0,<1",
+    "jsonschema>=4.23,<5",
+    "openai>=1.66.0,<3",
+]
 
 [project.scripts]
 dlong-agent = "dlong_agent.cli:main"
