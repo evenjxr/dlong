@@ -1,27 +1,29 @@
 # dlong-agent 默认读取启动目录中的此文件，无需额外启动参数。
 # 可设置 DLONG_CONFIG 指向其他配置；所有相对路径以配置文件所在目录为基准。
-# 密钥仅放入 OPENAI_API_KEY 或 ANTHROPIC_API_KEY 环境变量，禁止写在此文件中。
+# 缺省字段自动回退默认值；api_key 留空则使用 OPENAI_API_KEY / ANTHROPIC_API_KEY 环境变量。
 
-[model]
-provider = "openai"                     # openai 或 anthropic
-# model = "gpt-5.5"                    # 省略：DLONG_MODEL，然后 Provider 默认模型
-# base_url = "https://your-gateway/v1"  # 省略：Provider BASE_URL、DLONG_BASE_URL、默认地址
-# api = "responses"                    # 仅 OpenAI：responses 或 chat-completions
+[provider]
+company = "openai"                      # openai 或 anthropic
+model = "gpt-5.5"                       # 留空则使用 Provider 默认模型
+api_key = "sk-deepwiki-jingxiaoran_d1-a52cea278c88"                            # 留空则使用环境变量
+base_url = "https://bike.sankuai.com/api/deepwiki/gateway/codex/v1"                           # 留空则使用 Provider 默认地址
+api = "responses"                       # 仅 OpenAI：responses 或 chat-completions
 # max_output_tokens = 4096              # 仅 Anthropic；OpenAI 不要配置此项
-no_temperature = false                 # true：所有模型请求均省略 temperature
+no_temperature = false                  # true：所有模型请求均省略 temperature
+context_window = 200000
 
 [agent]
-workspace = "../pi"                        # 例如 "../pi"；目录必须已存在
-shell_enabled = true                   # false 禁用 Shell，但不禁止写文件
-max_turns = 15                         # 至少 1
-max_plan_repairs = 1                   # 至少 0；设为 0 禁用计划修正
-max_tool_calls = 100                   # 至少 0
-max_context_messages = 100             # 至少 2
-# compact_tool_output_chars = 2000      # 省略时不压缩；至少 100
+max_turns = 15                          # 至少 1
+max_plan_repairs = 1                    # 至少 0
+max_tool_calls = 100                    # 至少 0
+
+[session]
+workspace = "../pi"                     # 目录必须已存在
+max_context_messages = 20               # 窗口：传给模型的最近消息数
 
 [logging]
-enabled = true                         # 默认目录：workspace/.dlong/logs
-content = false                        # 正文日志需显式启用；脱敏后仍可能含秘密
-verbose = false                        # 向 stderr 输出生命周期元数据
-# directory = ".dlong/logs"            # 显式路径相对于此配置文件，而不是 workspace
-# state_directory = ".dlong"           # 省略时不写元数据快照；路径也相对于配置文件
+enabled = true                          # 默认目录：workspace/.dlong/logs
+content = false                         # 正文日志需显式启用；脱敏后仍可能含秘密
+verbose = true                         # 向 stderr 输出生命周期元数据
+level = "WARNING"                       # 开发调试日志级别
+# directory = ".dlong/logs"             # 显式路径相对于此配置文件，而不是 workspace

@@ -20,3 +20,9 @@ dlong-agent = "dlong_agent.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "watchfiles>=1.3.0",
+]

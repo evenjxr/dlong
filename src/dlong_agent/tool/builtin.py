@@ -17,7 +17,14 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 from referencing import Registry
 
-from ..errors import ToolExecutionError, ToolOperationError
+from ..utils.errors import ToolExecutionError, ToolOperationError
+
+
+# 工具能力标签：权限与组合校验的数据依据，不是沙箱保证。
+CAP_FS_READ = "fs.read"
+CAP_FS_WRITE = "fs.write"
+CAP_SHELL = "shell"
+CAP_NETWORK = "network"
 
 
 @dataclass
@@ -56,12 +63,18 @@ def _check_schema(schema: dict[str, Any]) -> None:
 
 @dataclass
 class Tool:
-    """保存工具定义、执行处理器及并行安全声明。"""
+    """保存工具定义、执行处理器、能力与并行安全声明。"""
     name: str
     description: str
     parameters: dict[str, Any]
     handler: Callable[[ToolContext, dict[str, Any]], Any]
     parallel_safe: bool = False
+    capabilities: frozenset[str] = frozenset()
+
+    @property
+    def side_effect(self) -> bool:
+        """除只读能力外还声明了其他能力的工具视为有副作用。"""
+        return bool(self.capabilities - {CAP_FS_READ})
 
     def definition(self) -> dict[str, Any]:
         """生成供模型使用的函数工具定义。"""
@@ -119,8 +132,8 @@ class ToolRegistry:
         return self.get(name).invoke(context, arguments)
 
 
-def builtin_tools(*, shell_enabled: bool = True) -> ToolRegistry:
-    """注册内置文件工具，并按开关决定是否启用本地命令工具。"""
+def builtin_tools() -> ToolRegistry:
+    """注册完整的内置文件和本地命令工具。"""
     registry = ToolRegistry()
     registry.register(Tool(
         name="list_directory",
@@ -128,6 +141,7 @@ def builtin_tools(*, shell_enabled: bool = True) -> ToolRegistry:
         parameters={"type": "object", "additionalProperties": False, "properties": {"path": {"type": "string"}, "max_entries": {"type": "integer", "minimum": 1, "maximum": 1000}}},
         handler=_list_directory,
         parallel_safe=True,
+        capabilities=frozenset({CAP_FS_READ}),
     ))
     registry.register(Tool(
         name="read_file",
@@ -135,12 +149,14 @@ def builtin_tools(*, shell_enabled: bool = True) -> ToolRegistry:
         parameters={"type": "object", "additionalProperties": False, "properties": {"path": {"type": "string"}, "max_chars": {"type": "integer", "minimum": 1, "maximum": 200000}}, "required": ["path"]},
         handler=_read_file,
         parallel_safe=True,
+        capabilities=frozenset({CAP_FS_READ}),
     ))
     registry.register(Tool(
         name="write_file",
         description="Write UTF-8 text to a file inside the workspace. Creates parent directories.",
         parameters={"type": "object", "additionalProperties": False, "properties": {"path": {"type": "string"}, "content": {"type": "string", "maxLength": 200000}, "overwrite": {"type": "boolean"}}, "required": ["path", "content"]},
         handler=_write_file,
+        capabilities=frozenset({CAP_FS_WRITE}),
     ))
     registry.register(Tool(
         name="search_files",
@@ -148,14 +164,15 @@ def builtin_tools(*, shell_enabled: bool = True) -> ToolRegistry:
         parameters={"type": "object", "additionalProperties": False, "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}, "max_results": {"type": "integer", "minimum": 1, "maximum": 200}}, "required": ["pattern"]},
         handler=_search_files,
         parallel_safe=True,
+        capabilities=frozenset({CAP_FS_READ}),
     ))
-    if shell_enabled:
-        registry.register(Tool(
-            name="shell",
-            description="Run a local shell command in the workspace (use only when necessary).",
-            parameters={"type": "object", "additionalProperties": False, "properties": {"command": {"type": "string"}, "timeout": {"type": "number", "minimum": 0.1, "maximum": 30}}, "required": ["command"]},
-            handler=_shell,
-        ))
+    registry.register(Tool(
+        name="shell",
+        description="Run a local shell command in the workspace (use only when necessary).",
+        parameters={"type": "object", "additionalProperties": False, "properties": {"command": {"type": "string"}, "timeout": {"type": "number", "minimum": 0.1, "maximum": 30}}, "required": ["command"]},
+        handler=_shell,
+        capabilities=frozenset({CAP_SHELL}),
+    ))
     return registry
 
 

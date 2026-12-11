@@ -1,18 +1,17 @@
-"""按模型、工具和编排层导出智能体公共接口。"""
+"""dlong-agent 公共 API。"""
+from .agent import AgentConfig, Session, SessionAgent, SessionConfig
+from .utils.errors import AgentError, ConfigurationError
 from .model import (
-    AnthropicProvider,
-    ChatMessage,
-    LLMProvider,
-    LLMResponse,
-    OpenAICompatibleProvider,
-    ProviderFactory,
-    ScriptedProvider,
+    AnthropicProvider, ChatMessage, LLMProvider, LLMResponse,
+    OpenAICompatibleProvider, ProviderFactory, ScriptedProvider,
 )
-from .orchestration import Agent, AgentConfig
-from .tool import Tool, ToolContext, ToolRegistry, builtin_tools
+from .store import SessionStore
+from .tool import Tool, ToolBundle, ToolContext, ToolRegistry, builtin_tools
 
 __all__ = [
-    "Agent", "AgentConfig", "ChatMessage", "LLMProvider", "LLMResponse",
-    "OpenAICompatibleProvider", "AnthropicProvider", "ProviderFactory",
-    "ScriptedProvider", "Tool", "ToolContext", "ToolRegistry", "builtin_tools",
+    "SessionAgent", "AgentConfig", "Session", "SessionConfig", "SessionStore",
+    "AgentError", "ConfigurationError",
+    "ChatMessage", "LLMProvider", "LLMResponse",
+    "OpenAICompatibleProvider", "AnthropicProvider", "ProviderFactory", "ScriptedProvider",
+    "Tool", "ToolContext", "ToolRegistry", "ToolBundle", "builtin_tools",
 ]

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
-from ..errors import ConfigurationError, ModelRequestError
+from ..utils.errors import ConfigurationError, ModelRequestError
 from .base import ChatMessage, LLMResponse
 
 
@@ -17,7 +17,8 @@ class AnthropicProvider:
         self, *, model: str, api_key: str | None = None,
         base_url: str | None = None, max_tokens: int = 4096,
         timeout: float = 60.0, extra_headers: dict[str, str] | None = None,
-        client: Any = None, supports_temperature: bool = True,
+        client: Any = None, no_temperature: bool = True,
+        company: str = "",
     ) -> None:
         """校验模型、输出上限和基础地址，并复用或创建禁用 SDK 重试的客户端。"""
         if not model:
@@ -26,7 +27,7 @@ class AnthropicProvider:
             raise ConfigurationError("max_tokens must be a positive integer")
         self.model = model
         self.max_tokens = max_tokens
-        self.supports_temperature = supports_temperature
+        self.supports_temperature = not no_temperature
         self.base_url = (base_url or os.getenv("ANTHROPIC_BASE_URL") or "https://api.anthropic.com").rstrip("/")
         # SDK adds /v1/messages. Accept the common /v1 gateway spelling too.
         if self.base_url.endswith("/v1"):

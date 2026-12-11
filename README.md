@@ -10,14 +10,13 @@ Python 自实现 Agent 框架：模型层处理协议与生成，工具层执行
 python3 -m venv .venv
 source .venv/bin/activate
 python3 -m pip install -e .
-export OPENAI_BASE_URL="https://your-gateway/v1"
-export OPENAI_API_KEY="your-key"
+export OPENAI_API_KEY="<your-openai-api-key>"   # 密钥只从环境变量读取
 dlong-agent
 # 可选的一次性任务；不传任务即进入交互模式
 dlong-agent "总结当前项目"
 ```
 
-**所有启动配置都在一个 TOML 文件中，不再接受原来的配置参数。** CLI 仅保留可选任务文本和 `-h` / `--help`。默认读取启动时当前目录下的 `dlong.toml`；也可一次性设置 `export DLONG_CONFIG=/absolute/path/dlong.toml`。相对的 `DLONG_CONFIG` 从启动目录解析，不搜索父目录、不叠加多个配置。缺失文件会报错，不会悄悄在错误工作区启动。安装包不会替用户创建配置；从其他目录运行时请复制仓库模板或指定 `DLONG_CONFIG`。
+**所有启动配置都在 dlong.toml 中。** CLI 仅保留可选任务文本、`--session <session_id>`，以及两个允许覆盖配置的参数：`--workspace` 和 `--model`；其余一律以配置文件为准。默认读取启动时当前目录下的 `dlong.toml`；也可一次性设置 `export DLONG_CONFIG=/absolute/path/dlong.toml`。相对的 `DLONG_CONFIG` 从启动目录解析，不搜索父目录、不叠加多个配置。缺失文件会报错，不会悄悄在错误工作区启动。安装包不会替用户创建配置；从其他目录运行时请复制仓库模板或指定 `DLONG_CONFIG`。
 
 例如编辑配置后，无需反复输入 workspace / verbose 等参数：
 
@@ -30,11 +29,12 @@ api = "responses"
 no_temperature = false
 
 [agent]
-workspace = "../pi"
-shell_enabled = true
+# Agent 执行参数仅放在本节
 max_turns = 15
 max_plan_repairs = 1
 max_tool_calls = 100
+[session]
+workspace = "../pi"
 max_context_messages = 100
 # compact_tool_output_chars = 2000
 
@@ -45,17 +45,17 @@ verbose = true
 # directory = ".dlong/logs"
 ```
 
-仓库模板安全地使用 `workspace = "."`，上面 `../pi` 仅是用户可编辑的示例。**显式工作区、日志目录和会话库的相对路径基于配置文件所在目录；省略 workspace 则使用启动目录**；绝对路径与 `~` 也支持。工作区必须已存在。省略 `logging.directory` 时日志仍默认写入工作区的 `.dlong/logs`，而显式目录不随 workspace 改变。会话库默认在 workspace 的 `.dlong/sessions.sqlite3`，显式 `session_db` 相对配置目录解析。TOML 不支持 null，可选值应删掉或注释。
+`session.workspace` 应设置为本机已存在的项目目录；上面 `../pi` 仅是示例。**显式工作区、日志目录和会话库的相对路径基于配置文件所在目录；省略 workspace 则使用启动目录**；绝对路径与 `~` 也支持。工作区必须已存在。省略 `logging.directory` 时日志仍默认写入工作区的 `.dlong/logs`，而显式目录不随 workspace 改变。会话库默认在 workspace 的 `.dlong/sessions.sqlite3`，显式 `session.session_db` 相对配置目录解析。TOML 不支持 null，可选值应删掉或注释。
 
-未知配置节/键、错误类型（包括用布尔值冒充整数）、无效范围及协议组合在创建 Provider 前报错。凭据只能使用 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` 环境变量，不接受配置文件内的 `api_key`。
+旧 `agent.workspace` / `agent.session_db` / 上下文预算键不做兼容，请迁移到 `[session]`。未知配置节/键、错误类型（包括用布尔值冒充整数）、无效范围及协议组合在创建 Provider 前报错。凭据只能使用 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` 环境变量，不接受配置文件内的 `api_key`。
 
 | 原配置参数 | TOML 配置项 |
 |---|---|
 | `--provider`, `--model`, `--base-url`, `--api` | `model.provider`, `model.model`, `model.base_url`, `model.api` |
 | `--max-output-tokens`, `--no-temperature` | `model.max_output_tokens`, `model.no_temperature` |
-| `--workspace`, `--no-shell` | `agent.workspace`, `agent.shell_enabled = false` |
+| `--workspace` | `session.workspace` |
 | `--max-turns`, `--max-tool-calls`, `--max-plan-repairs` | `agent.max_turns`, `agent.max_tool_calls`, `agent.max_plan_repairs` |
-| `--max-context-messages`, `--compact-tool-output-chars` | `agent.max_context_messages`, `agent.compact_tool_output_chars` |
+| `--max-context-messages`, `--compact-tool-output-chars` | `session.max_context_messages`, `session.compact_tool_output_chars` |
 | `--log-dir`, `--no-file-log`, `--log-content` | `logging.directory`, `logging.enabled = false`, `logging.content = true` |
 | `--verbose` | `logging.verbose` |
 
@@ -63,56 +63,63 @@ verbose = true
 
 `base_url` 不包含末尾 `/responses` 或 `/chat/completions`。默认使用 Responses；切换协议请设置 `model.api = "chat-completions"` 和对应网关前缀。CLI 自动识别用户意图；路由、规划和执行共享同一个 Provider 实例。网关必须支持所选模型的工具调用和严格 JSON Schema。路由失败不会绕过分类执行工具。
 
-## 三层架构
+## 架构
 
-```text
-model/          Provider、SDK 协议适配、结构化输出、文本流
-tool/           列目录、文件读写、搜索、Shell、工具注册
-orchestration/  编排入口、路由、意图处理器、模型/工具循环、上下文与运行状态
+```python
+from dlong_agent import SessionAgent, Session, SessionConfig
+
+# 新建会话，或按 session_id 恢复历史对话
+session = Session(SessionConfig(workspace=...))          # 或 Session.load(config, session_id)
+agent = SessionAgent(model, session)                     # 绑定模型与会话
+terminal = Terminal(agent, verbose=True)          # 终端处理输入输出
+terminal.run("分析这个项目")
 ```
 
-编排只有一条计划机制：**结构化 Planner → 串行分步 Executor**。没有供模型调用的计划更新工具，也没有自动/强制/禁用旧规划的配置分支。
-
 ```text
-cli.py                  配置加载与依赖组装（composition root）
-orchestration/
-├── agent.py            Agent 生命周期门面；稳定公共入口
-├── routing/router.py   RouteTarget / RouteDecision / StructuredRouter
-├── strategies/         registry.py 与 chat.py、tool_task.py、planning.py
-├── context/             builder.py（ConversationContext）与 workspace.py（工作区）
-└── runtime/             agent_loop.py、tools_loop.py、tool_executor.py
-                         permissions.py、run_context.py、task_state.py、human.py、storage.py
-                         retry.py、diagnostics.py
+model/           Provider、SDK 协议适配、结构化输出
+tool/            Tool / ToolRegistry / ToolBundle、内置工具与能力声明
+agent/           内核：session_agent（绑定门面）、context（投影）、router、
+                 strategies、loop、executor、session、run_state
+store/           用户持久化数据：SQLite 会话快照 + append-only 记录日志
+utils/           公共纯函数：JSON、展示格式化、工作区校验
+terminal.py      终端层：ConsoleOutput（输出端口）与 Terminal（会话驱动）
 ```
+
+核心设计：
+
+- **Session = append-only 记录日志**。快照只保存配置与运行状态，**不持久化上下文**；
+  恢复时由记录日志投影重建（`agent/context.py`）。
+- **上下文是投影 + 固定窗口**。`Context` 只把最近 `max_context_messages` 条消息
+  （默认 10）原样传给模型；更早的历史去掉工具调用/结果后实时摘要成 summary——
+  只存内存、不写记录，重启后按需重新生成。摘要输入超上限时从最旧丢弃。
+- **头部固定以命中缓存**。system + 资料块 + 摘要 + 历史是字节级稳定的缓存区；
+  系统时间和策略指令放尾部易变区，绝不污染前缀。裁剪只丢完整旧轮，工具配对不拆散。
+- **路由一次**。每个任务先一次结构化模型调用分类（direct_chat / single_tool /
+  complex_plan / clarify），按路由加载对应执行形态。
+- **计划是工作记忆**。complex_plan 先一次结构化调用生成步骤（`RunState.plan`），
+  执行中模型通过 `update_plan` 工具维护状态（内核校验，不占工具预算）；
+  当前计划渲染在上下文尾部，随快照持久化。
+- **副作用安全**。工具执行前先落 `tool_started` 记录；崩溃重启后“结果未知”的调用
+  绝不自动重放，转人工核实。
 
 ```mermaid
 flowchart TD
-    CLI["CLI：配置与依赖组装"] --> A["Agent：生命周期门面"]
-    A --> R["StructuredRouter：四种意图"]
-    R --> S["StrategyRegistry：选择策略与处理器"]
-    S --> C["handle_chat：回答或澄清"]
-    S --> T["handle_tool_task：决策与综合"]
-    S --> P["handle_planned_task：唯一规划入口"]
-    C --> L["AgentLoop：通用模型循环"]
-    T --> L
-    P --> L
-    L --> X["Context：构建本轮上下文"]
-    X --> M["Model：统一 Provider 接口"]
-    M --> L
-    L --> TL["ToolsLoop：执行工具批次"]
-    TL --> E["ToolExecutor：单次权限校验与执行"]
-    RT["RunContext：共享依赖与本次运行状态，不持有循环对象"] -.-> L
-    RT -.-> TL
-    RT -.-> P
-    RT --> ST["TaskState / TaskPlan：活跃状态"]
-    ST -.-> SS["SessionStore：检查点与原始记录"]
+    CLI["CLI：配置与组装"] --> T["Terminal：输入输出与人工回复"]
+    CLI --> A["SessionAgent：绑定 (model, session)"]
+    T --> A
+    A --> SE["Session：session_id / workspace / 记录日志 / 存储"]
+    A --> CTX["Context：记录投影 + 资料块 + 窗口 + 实时摘要"]
+    A --> R["StructuredRouter：一次模型调用路由"]
+    A --> RS["RunState：当前任务的工作记忆"]
+    A --> L["AgentLoop：模型与工具循环"]
+    L --> E["ToolExecutor：权限校验与执行"]
+    L --> M["Model：统一 Provider 接口"]
+    SE --> STORE["SessionStore：SQLite 快照 + 记录日志"]
 ```
 
-`Agent` 管理生命周期并分发处理器；处理器与循环接收 `RunContext`，它是单次运行共享依赖和状态的载体，不负责创建或持有循环对象。未注入 router 的库调用使用 `handle_default_task`，不增加第五种路由分类。
+`Session` 持有 session_id、只读 workspace、append-only 记录日志、存储与输出端口；`SessionAgent` 绑定 (model, session)，持有路由、策略、执行循环与工具集；`RunState` 是当前任务的工作记忆——进度、预算、人工边界，随会话快照持久化。
 
-`ConversationContext` 统一保存动态资料、工作历史和完整原始记录；`ContextView` 选择每个阶段的输入。`RunContext` 管运行依赖、预算、流程继续位置与工具循环状态。隔离步骤共享原始记录，但不携带其他步骤的全部工作消息。所有业务模型请求通过 Context 组织。
-
-公共入口使用 `dlong_agent` / `dlong_agent.orchestration`。旧的 `ConversationMemory`、`ContextManager`、`ContextPolicy`、`HostContext` 已淘汰，不保留兼容包装。内部扩展方法见 [编排维护指南](docs/architecture.md)。
+`Context` 从记录日志投影上下文：命名资料块 + 历史摘要 + 窗口内消息，头部字节稳定以命中前缀缓存；`ToolExecutor` 是唯一的工具执行关口（权限 → 审批 → 执行）。公共入口 `dlong_agent`；扩展指南见 [编排维护指南](docs/architecture.md)。
 
 ## 按意图执行
 
@@ -135,7 +142,7 @@ flowchart TD
 
 编辑 `[model]` 中的 `provider`、`model`、`base_url`、`api` 与 `no_temperature`；需要 stderr 元数据时设置 `logging.verbose = true`。共享 Provider 不共享上下文：路由使用受限历史预览，规划与步骤执行分别构建输入，每个计划步骤使用独立消息历史。只向可信网关发送信息。
 
-模型层支持 `complete(..., stream=True, temperature=..., tool_choice=..., on_delta=...)`；SDK 聚合完整响应后才解析执行工具，文本增量通过回调交给 CLI。模型层不打印。简单问答、澄清、单工具综合和复杂任务最终总结均支持流式展示；工具决策、规划和步骤执行的内部响应不直接展示。预算耗尽导致步骤内部已经完成最终交付时，返回的阶段性结果只对外发送一次，不额外请求模型。流式响应已输出部分文本后发生网络错误，不自动重试以免重复输出。`logging.verbose` 是元数据事件，不是流式开关。
+模型层支持 `complete(..., stream=True, temperature=..., tool_choice=..., on_delta=...)`；SDK 聚合完整响应后才解析执行工具，流式回调只保留在 Provider 调用边界。Session 在入口一次绑定 `output`，运行时通过 `emit` / `deliver` 访问它；纯文本格式化函数从 `presentation` 直接 import。模型层不打印。简单问答、澄清、单工具综合和复杂任务最终总结均支持流式展示；工具决策、规划和步骤执行的内部响应不直接展示。预算耗尽导致步骤内部已经完成最终交付时，返回的阶段性结果只对外发送一次，不额外请求模型。流式响应已输出部分文本后发生网络错误，不自动重试以免重复输出。`logging.verbose` 是元数据事件，不是流式开关。
 
 不支持 temperature 的模型请使用 `model.no_temperature = true`，该设置统一作用于所有阶段；不会在收到 400 后盲目重试。
 
@@ -162,7 +169,7 @@ no_temperature = false
 
 Anthropic 使用官方 `anthropic` SDK，默认模型 `claude-sonnet-4-5`、默认地址 `https://api.anthropic.com`、默认每次输出上限 4096 tokens。`model.max_output_tokens` 只适用于 Anthropic；过小可能使路由或规划截断。`model.api` 仅适用于 OpenAI，不能与 Anthropic 一起使用，即使值为 responses 也不行。
 
-模型优先级：显式 `model.model` > `DLONG_MODEL` > Provider 默认值（OpenAI 为 `gpt-5.5`）。地址优先级：显式 `model.base_url` > 所选 Provider 的 `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` > `DLONG_BASE_URL` > Provider 默认值。模板注释 model/base_url，因此已有环境变量仍有效。Anthropic 不读取 `OPENAI_API_KEY` / `OPENAI_BASE_URL`，反之亦然。Anthropic base URL 应为根地址或网关前缀，不是完整 `/v1/messages` 端点；末尾 `/v1` 会规范化，由 SDK 添加一次 `/v1/messages`。
+模型与地址一律以 dlong.toml 为准：`model.model` / `model.base_url` 省略时使用 Provider 默认值（OpenAI 为 `gpt-5.5` / `https://api.openai.com/v1`）。密钥只从 `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` 环境变量读取。Anthropic base URL 应为根地址或网关前缀，不是完整 `/v1/messages` 端点；末尾 `/v1` 会规范化，由 SDK 添加一次 `/v1/messages`。
 
 路由、规划、执行共用同一个 Provider 实例，但上下文仍隔离。原生 `tool_use` / `tool_result` 自动转换，多个工具结果合并为同一 user 消息；完整原生助手块（含 thinking/signature）通过 `provider_items` 保留用于后续回合，不输出思考块。不要把不同 Provider 的原生历史混用。
 
@@ -176,42 +183,43 @@ Router 从 ConversationContext 取得当前问题、短历史视图和 workspace
 
 workspace 在会话启动时解析一次：显式配置使用配置值，省略使用启动时 `pwd`。项目材料与工具返回属于资料，不提升为系统指令。配置中的目录不是已读取的源码，也不是操作系统沙箱。
 
-“分析一下这个项目，这项目主要干嘛的”中的“这个项目”默认指 `agent.workspace`。此类分析通常需要 `complex_plan` 先列目录、再读取相关说明和源码；仅询问项目目录可直接利用已知路径回答。路由仍由 LLM 分类，不做中文关键词硬编码，离线测试验证提示词契约和脚本化执行，不保证任意模型每次分类正确。
+“分析一下这个项目，这项目主要干嘛的”中的“这个项目”默认指 `session.workspace`。此类分析通常需要 `complex_plan` 先列目录、再读取相关说明和源码；仅询问项目目录可直接利用已知路径回答。路由仍由 LLM 分类，不做中文关键词硬编码，离线测试验证提示词契约和脚本化执行，不保证任意模型每次分类正确。
 
 ```bash
-# 先在配置中设 agent.workspace = "../pi"、agent.shell_enabled = false、logging.verbose = true
+# 先在配置中设 session.workspace = "../pi"、logging.verbose = true
 dlong-agent '分析一下这个项目，这项目主要干嘛的'
 ```
 
-`agent.workspace` 必须是已存在的目录，CLI 在创建 Provider 前验证，库入口 `Agent` 也验证；缺失目录或文件路径抛出 `ConfigurationError`，不发送模型请求。首次回答前会先等待一次结构化路由请求；`logging.verbose` 将输出 `[route_selected] ... route=complex_plan` 等元数据，便于区分路由等待与主模型执行，不输出用户输入和工具参数。
+`session.workspace` 必须是已存在的目录，CLI 在创建 Provider 前验证，库入口 `Session` 也验证；缺失目录或文件路径抛出 `ConfigurationError`，不发送模型请求。首次回答前会先等待一次结构化路由请求；`logging.verbose` 将输出 `[route_selected] ... route=complex_plan` 等元数据，便于区分路由等待与主模型执行，不输出用户输入和工具参数。
 
-内置环境工具共 5 个：`list_directory`、`read_file`、`write_file`、`search_files`、`shell`（禁用 Shell 后为 4 个）。`list_directory` 是只读、非递归工具，默认最多 200 个条目，`max_entries` 可设为 1–1000；超出返回 `truncated=true`。条目只含名称和类型，不跟随目录中的符号链接，也不披露链接目标；请求路径解析后必须在工作区内。目录枚举按边界停止，返回子集按名称排序，截断不代表整个目录按名称排序的前 N 项。禁用 Shell 仍可列目录并读文件完成项目分析。
+内置环境工具共 5 个：`list_directory`、`read_file`、`write_file`、`search_files`、`shell`。`list_directory` 是只读、非递归工具，默认最多 200 个条目，`max_entries` 可设为 1–1000；超出返回 `truncated=true`。条目只含名称和类型，不跟随目录中的符号链接，也不披露链接目标；请求路径解析后必须在工作区内。目录枚举按边界停止，返回子集按名称排序，截断不代表整个目录按名称排序的前 N 项。白名单排除 `shell` 后仍可列目录并读文件完成项目分析。
 
 严格 schema：Chat Completions 使用 `response_format.json_schema`，Responses 使用 `text.format`，均启用 `strict`；本地再次验证枚举、额外字段、重复键、拒绝与不完整输出，不降级为普通 JSON mode。
 
-环境工具执行权限始终检查全局白名单。模型指令、意图选择和子任务都不能扩大权限。`agent.shell_enabled = false` 禁用 Shell；它不代表只读模式，写文件工具仍可用。Shell 具有宿主用户权限，并非沙箱；生产环境需额外隔离和审批。
+环境工具执行权限始终检查全局白名单。模型指令、意图选择和子任务都不能扩大权限。Shell 默认注册，是否允许调用统一由 `agent.allowed_tools` 控制；Shell 和写文件默认需要人工审批，审批范围由 `agent.approval_required_tools` 控制。Shell 具有宿主用户权限，并非沙箱；生产环境需额外隔离和审批。
+
+如需禁止 Shell，可显式配置不包含 `shell` 的工具白名单（这不代表只读，`write_file` 仍可写入）：
+
+```toml
+[agent]
+allowed_tools = ["list_directory", "read_file", "write_file", "search_files"]
+```
 
 ## 扩展与库调用
 
 ```python
-from pathlib import Path
 from dlong_agent.model import OpenAICompatibleProvider
-from dlong_agent.tool import builtin_tools
-from dlong_agent.orchestration import Agent, AgentConfig, StructuredRouter
+from dlong_agent.orchestration import Agent, AgentConfig, Session, SessionConfig
 
 provider = OpenAICompatibleProvider(model="模型名称")
-router = StructuredRouter(provider)
-agent = Agent(
-    provider,
-    builtin_tools(shell_enabled=False),
-    AgentConfig(workspace=Path.cwd()),
-    router=router,
-    on_delta=lambda text: print(text, end="", flush=True),
-)
-result = agent.run("读取项目说明并总结")
+agent = Agent(provider, AgentConfig())
+session = Session(SessionConfig())
+result = agent.run(session, "读取项目说明并总结")
+print(result)
 ```
 
-- `Agent`：会话入口、路由调度、人工暂停与恢复。
+- `Session`：会话状态、工作区、上下文、输出和持久化的唯一宿主。
+- `Agent`：可复用的执行能力与路由调度，不保存会话和输出状态。
 - `AgentLoop`：模型轮次、上下文、重试与无工具最终交付，不包含意图和计划判断。
 - `ToolsLoop`：工具批次、预算、结果回写。
 - `RunContext`：每次任务独立的预算、事件、取消、状态保存与执行依赖。
@@ -223,17 +231,18 @@ result = agent.run("读取项目说明并总结")
 
 自定义 Router 使用 `decide(user_input, context, ...)` 获取会话视图；不再使用 HostContext 注入和独立完成轮次列表。工具权限始终由运行时过滤，Router 没有执行能力。
 
-库调用未注入 router 时保留直接通用循环；CLI 自动执行四路由（direct_chat、clarify、single_tool、complex_plan）。复杂任务统一使用结构化 planner 与串行 executor，已删除 `AgentConfig.planning`、CLI `--planning`、内置 `update_plan` 控制工具和 `TaskPlan.update()`；不会默默兼容这些旧入口。原 `actions.py` 已拆分为三个处理器。
+Agent 默认使用 StructuredRouter，库调用与 CLI 均执行四路由（direct_chat、clarify、single_tool、complex_plan），无需在 CLI 再注入工具或 Router。复杂任务统一使用结构化 planner 与串行 executor，已删除 `AgentConfig.planning`、CLI `--planning`、内置 `update_plan` 控制工具和 `TaskPlan.update()`；不会默默兼容这些旧入口。原 `actions.py` 已拆分为三个处理器。
 
 ## 上下文、人工接入与持久化
 
 ```toml
 [agent]
-# 输入预算由调用方扣除输出预留和余量后设置；未知模型不自动猜窗口
-input_token_budget = 24000
 # 默认写文件与 Shell 需要审批；空数组表示显式关闭这些调用的人工确认
 approval_required_tools = ["write_file", "shell"]
 review_before_completion = false
+[session]
+# 输入预算由调用方扣除输出预留和余量后设置；未知模型不自动猜窗口
+input_token_budget = 24000
 # CLI 默认使用 workspace 下的 .dlong/sessions.sqlite3
 # session_db = ".dlong/sessions.sqlite3"
 ```
@@ -242,13 +251,13 @@ review_before_completion = false
 - 原始记录保留用户问题、模型可见回复、工具调用参数、工具实际返回、人工决定和最终结论。裁剪、总结、失败恢复不删除这些记录；工具本身已截断的输出不会凭空还原。
 - `input_token_budget` 包含消息与工具定义的保守估算，不是提供方精确 token 计数。旧完整交互可以整理和总结，当前目标和调用/结果配对不能被破坏。
 - 总结通过 Runtime 发起无工具模型请求，并计入维护调用；Context 不隐式调用模型。
-- `agent.start(prompt)` 返回 `RunResult`；`waiting_input` 时展示 `requests`，调用 `agent.resume(run_id, replies)` 继续。`HumanReply` 从 `dlong_agent.orchestration` 导入。
+- `agent.start(session, prompt)` 返回 `RunResult`；`waiting_input` 时展示 `requests`，调用 `agent.resume(session, run_id, replies)` 继续。`HumanReply` 从 `dlong_agent.orchestration` 导入。
 - `clarify` 等待需求补充，`approve` 等待具体操作批准，`review` 等待成果接受或修改。工具被禁止时，审批不能提升权限。
-- `agent.run(prompt)` 是同步便利入口，遇到人工接入会抛出 `RunPaused`，不默认批准。
-- CLI 交互模式会展示问题；重启后可输入 `/resume <run_id>` 继续。非交互输入只显示待决请求，不读入一个隐式 yes。
-- SQLite 会话库包含原始正文和可恢复检查点，不是脱敏日志，请保护存储目录。库调用可显式设置 `session_db`；未设置时只支持当前进程内恢复。
+- `agent.run(session, prompt)` 是同步便利入口，遇到人工接入会抛出 `RunPaused`，不默认批准。
+- CLI 交互模式会展示问题；重启后可输入 `dlong-agent --session <session_id> '/resume <run_id>'` 继续。非交互输入只显示待决请求，不读入一个隐式 yes。
+- SQLite 会话库按 session_id 保存历史与当前运行检查点；JSONL 日志路径按 run_id 命名。会话库包含原始正文，不是脱敏日志，请保护存储目录。库调用可显式设置 `SessionConfig.session_db`；未设置时只支持当前进程内恢复。
 - 外部副作用与本地保存不是一个事务。重启时工具状态未知不能自动重复执行；取消和上下文恢复不撤销已经发生的文件、Shell 或外部操作。
-- 不支持并发驱动同一个 Agent，不支持跨 Provider 无损迁移原生历史；自动长期记忆、通用图引擎和后台多 Agent 调度暂不实现。
+- Agent 可以复用以驱动不同 Session；同一 Session 受互斥保护，不支持跨 Provider 无损迁移原生历史；自动长期记忆、通用图引擎和后台多 Agent 调度暂不实现。
 
 ## 测试
 

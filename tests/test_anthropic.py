@@ -10,8 +10,17 @@ import anthropic
 import httpx
 
 from dlong_agent.model import AnthropicProvider, ChatMessage, ProviderFactory
-from dlong_agent.errors import ConfigurationError, ModelRequestError
-from dlong_agent.orchestration.strategies.planning import PLAN_SCHEMA
+from dlong_agent import AgentConfig, Session
+from dlong_agent.agent.run_state import RunResult
+from dlong_agent.utils.errors import ConfigurationError, ModelRequestError
+PLAN_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["steps"],
+    "properties": {
+        "steps": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "object"}},
+    },
+}
 
 
 def response(content=None, stop="end_turn"):
@@ -180,12 +189,15 @@ class AnthropicTests(unittest.TestCase):
     def test_cli_provider_selection(self):
         """验证命令行、提供商、选择：断言返回值、状态和关键调用参数符合预期。"""
         from dlong_agent.cli import main
-        with patch.dict(os.environ, {"OPENAI_BASE_URL": "https://wrong.invalid", "ANTHROPIC_BASE_URL": "https://right.invalid"}, clear=True), cli_config('[model]\nprovider = "anthropic"\nno_temperature = true\nmax_output_tokens = 512'), patch("sys.argv", ["dlong-agent", "hi"]), patch("dlong_agent.cli.ProviderFactory") as factory, patch("dlong_agent.cli.Agent") as agent:
-            agent.return_value.run.return_value = "ok"
+        with cli_config('[model]\nprovider = "anthropic"\nbase_url = "https://right.invalid"\nno_temperature = true\nmax_output_tokens = 512'), patch("sys.argv", ["dlong-agent", "hi"]), patch("dlong_agent.cli.ProviderFactory") as factory, patch("dlong_agent.cli.SessionAgent") as agent:
+            agent.return_value.start.return_value = RunResult("test-run", "completed", output="ok")
             main()
             factory.return_value.create.assert_called_once_with("anthropic", model="claude-sonnet-4-5", base_url="https://right.invalid", supports_temperature=False, max_tokens=512)
             self.assertIs(agent.call_args.args[0], factory.return_value.create.return_value)
-            self.assertIs(agent.call_args.kwargs["router"].provider, factory.return_value.create.return_value)
+            self.assertIsInstance(agent.call_args.args[1], Session)
+            self.assertIsInstance(agent.call_args.args[2], AgentConfig)
+            self.assertEqual(len(agent.call_args.args), 3)
+            self.assertEqual(agent.call_args.kwargs, {})
 
 
 if __name__ == "__main__":

@@ -1,15 +1,34 @@
 # 编排层维护指南
 
+> 注意：本文描述上一代编排层（orchestration/）。当前代码已重构为 agent/ 内核 +
+> store/ 持久化 + utils/ 纯函数的结构，以 README.md 为准。
+
 ## 四类职责
 
 | 分类 | 负责什么 | 不负责什么 |
 |---|---|---|
-| Routing | 根据当前请求和小型上下文视图分类 | 执行工具、保存另一份会话历史 |
+| Routing | 只接收 RouteRequest 纯数据（资料 + 有界文本历史 + 当前输入）并分类 | 执行工具、接触 Session/Context 对象、保存另一份会话历史 |
 | Strategies | 规划、步骤、澄清、审阅与继续位置 | 另造模型循环或另一套规划机制 |
 | Context | 资料、工作历史、请求构建、原始记录 | 权限判断、模型调用、隐式检索 |
 | Runtime | 模型与工具循环、预算、人工暂停、检查点 | 根据路由名称决定业务流程 |
 
-`Agent` 组装组件并管理会话；`ConversationContext` 管模型内容；`RunContext` 管当前运行依赖与状态。
+`Session` 持有 session_id、工作区、上下文、持久化与当前运行；`Agent` 只负责 provider、工具和执行策略；`RunContext` 管当前运行依赖与状态。
+
+会话边界由 Session 定义：Agent 不保存跨会话输出或历史，所有 run/start/resume 都显式接收 Session。
+
+## 终端入口与公共输出
+
+- `cli.py` 只加载配置，通过 `AgentBuilder` 组合 Provider / 工具 / 策略与展示组件，再选择单次运行或交互模式。
+- `composition.py` 是库与 CLI 共享的组合根：`build()` 在模型请求前校验 Provider、权限名单、路由 target 注册和结构化输出能力。
+- `TerminalSession` 驱动 `start` / `resume`、REPL 与人工回复；非 TTY 只展示待决请求，不读取输入或默认批准。
+- `presentation.py` 集中无副作用的格式化函数（事件、错误、日志提示、结果去重文本、人工请求），调用处直接 import，不把这些函数当参数传递。
+- `ConsoleOutput` 只持有终端流、`verbose` 和流式片段状态；Session 入口一次绑定 `output=output`，不再分别传 `observer` / `on_delta`。
+- 回答使用 stdout，事件、错误和日志路径使用 stderr；暂停和异常统一结束未完成的流式行。
+- `RunJournal` 仍专门写结构化 JSONL 诊断日志，`SessionStore` 专门保存恢复数据，不能与终端展示合并成一个 logger。
+
+依赖方向是 CLI → TerminalSession → Agent + Session；Agent / Runtime 只依赖小型 `OutputPort` 协议，不反向依赖终端组件。执行中直接使用 `RunContext.emit` / `deliver`，流式回调仅保留在 Provider 调用边界，用于转发文本和保护部分输出后的重试。步骤正文和待审草稿仍禁止公开流式交付。
+
+纯转换函数应放在职责明确的模块中直接引用；只有带实例状态的依赖或真正可替换的策略才在入口注入。不建立全局输出单例或装载全部工具函数的泛化 `utils`。
 
 ## 上下文
 
@@ -37,13 +56,15 @@
 - `approve`：工具执行前等待具体调用的许可。
 - `review`：成果需要接受或修改时等待审阅。
 
-应用通过 `start` 获取 `RunResult`，通过 `resume` 提交 `HumanReply`。Runtime 不直接读终端输入。`resume(run_id, [])` 仅返回待决请求，供 UI 展示。
+应用通过 `start(session, prompt)` 获取 `RunResult`，通过 `resume(session, run_id, replies)` 提交 `HumanReply`。Runtime 不直接读终端输入。`resume(session, run_id, [])` 对 waiting_input 仅返回待决请求，供 UI 展示；对中断的 running 状态则继续恢复执行。
 
 工具先做权限检查，再做审批检查。禁止的调用无法通过人工批准放行。批准绑定本次调用与参数；参数改变需重新审批。整个工具批次先预检，有未决审批就暂停，不执行半个批次。
 
 ## 持久化与副作用
 
-SQLite 会话库保存原始记录和可恢复检查点；JSONL 日志仅用于诊断，两者不要混用。
+SQLite 会话库按 session_id 保存原始记录和当前运行检查点；run_id 标识这个会话内的一次执行，不可用 run_id 代替 session_id 载入另一个会话。JSONL 日志按 run_id 命名，仅用于诊断，两者不要混用。
+
+当前使用 v2 会话快照与独立表，不读取旧版按 run_id 保存的快照，也不提供旧接口兼容。一个会话只保留当前运行对象，历史内容保留在追加记录中；不再缓存所有已结束的 Runtime。会话封套保存 Context 和运行中的回滚点，Run 快照只保存执行数据。
 
 检查点保存纯数据：主/步骤上下文、当前阶段、计划、交付物、预算、待决请求、工具批次及结果。provider、工具注册表、连接和凭据由恢复时的 Agent 注入，不序列化。
 
@@ -68,10 +89,15 @@ SQLite 会话库保存原始记录和可恢复检查点；JSONL 日志仅用于�
 
 新增工具继续通过 `ToolRegistry` 注册，参数使用 JSON Schema；只有确实没有冲突的工具才声明 `parallel_safe=True`。写入、Shell 默认需要审批，不通过字符串猜测命令是否安全。
 
+新增工具组件应同时声明 `capabilities`（fs.read / fs.write / shell / network 等能力标签）；
+`side_effect` 由能力推导，只读能力之外的声明即视为有副作用。组合时优先用
+`ToolBundle.only / without / merge` 构造不可变视图，而不是手工重建注册表。
+
 新增工作流在 `strategies` 注册并复用现有循环；不要为新工具增加新路由。新增上下文来源先用普通内容块接入，不急着加继承、工厂或自动记忆服务。
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
+uv run pytest -q
 .venv/bin/dlong-agent --help
 git diff --check
 ```

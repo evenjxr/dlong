@@ -10,10 +10,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from jsonschema.exceptions import SchemaError
-from dlong_agent.errors import ToolExecutionError
+from dlong_agent.utils.errors import ToolExecutionError
 from dlong_agent.tool import Tool, ToolContext, ToolRegistry, builtin_tools
-from dlong_agent.orchestration.runtime.tool_executor import ToolExecutor
-from dlong_agent.orchestration.runtime.permissions import ToolPolicy
+from dlong_agent.agent.executor import ToolExecutor
+from dlong_agent.agent.permissions import ToolPolicy
 
 
 class ToolSafetyTests(unittest.TestCase):

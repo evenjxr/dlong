@@ -6,7 +6,7 @@ import re
 from typing import Any
 from collections.abc import Callable
 
-from ..errors import ConfigurationError, ModelRequestError
+from ..utils.errors import ConfigurationError, ModelRequestError
 from .base import ChatMessage, LLMResponse
 
 
@@ -17,8 +17,9 @@ class OpenAICompatibleProvider:
         base_url: str | None = None, api: str = "responses",
         timeout: float = 60.0, extra_headers: dict[str, str] | None = None,
         client: Any = None,
-        supports_temperature: bool = True,
+        no_temperature: bool = True,
         reasoning_effort: str | None = None,
+        company: str = "",
     ) -> None:
         """校验模型和接口配置，复用客户端或创建禁用 SDK 重试的客户端。"""
         if not model:
@@ -26,7 +27,7 @@ class OpenAICompatibleProvider:
         if api not in {"responses", "chat-completions"}:
             raise ConfigurationError("api must be responses or chat-completions")
         self._api_key = api_key or os.getenv("OPENAI_API_KEY")
-        self.supports_temperature = supports_temperature
+        self.supports_temperature = not no_temperature
         self.reasoning_effort = reasoning_effort
         self.model = model
         self.api = api
